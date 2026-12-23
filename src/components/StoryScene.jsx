@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useProductOrbit } from "../hooks/useProductOrbit";
 import StoryProduct from "./StoryProduct";
 
@@ -8,6 +8,7 @@ export default function StoryScene({ scene, index, active, onBook, onExplore }) 
   const [imageFailed, setImageFailed] = useState(false);
   const products = useRef(null);
   const orbit = useProductOrbit(scene.id, active, products);
+  const trackId = useId();
 
   return (
     <article className={`slide story-slide slide-${index} scene-${scene.id}`} aria-label={scene.title}
@@ -19,31 +20,39 @@ export default function StoryScene({ scene, index, active, onBook, onExplore }) 
           {model && !imageFailed ? (
             scene.id === "natural-look" ? (
               <div className="model natural-portrait">
-                <img src={model} alt="" decoding="async" fetchPriority="high" onError={() => setImageFailed(true)} />
+                <img src={model} alt="" decoding="async" fetchpriority="high" onError={() => setImageFailed(true)} />
               </div>
+            ) : scene.id === "hair" ? (
+              <img className="model" src={model} alt="" loading="eager" decoding="async"
+                onError={() => setImageFailed(true)} />
             ) : (
-              <img className="model" src={model} alt="" loading={active || index === 1 ? "eager" : "lazy"}
-                decoding="async" onError={() => setImageFailed(true)} />
+              <div className="model aligned-portrait">
+                <img src={model} alt="" decoding="async" onError={() => setImageFailed(true)} />
+              </div>
             )
           ) : <div className={`model-fallback fallback-${scene.id}`} aria-hidden="true" />}
         </div>
       </div>
 
       {scene.showProducts !== false && !!scene.objects?.length && <div className="scene-products" ref={products}>
-        {orbit && <>
-          <span className="product-orbit-track product-orbit-track--back" aria-hidden="true" />
-          <span className="product-orbit-track product-orbit-track--front" aria-hidden="true" />
-        </>}
+        {orbit && ["back", "front"].map((layer) => (
+          <svg key={layer} className={`product-orbit-track product-orbit-track--${layer}`} aria-hidden="true">
+            <defs>
+              <linearGradient id={`${trackId}-${layer}`} gradientUnits="userSpaceOnUse" x1="0" x2="0" />
+            </defs>
+            <path fill="none" stroke={`url(#${trackId}-${layer})`} />
+          </svg>
+        ))}
         {scene.objects.map((entry, objectIndex) => {
           const product = typeof entry === "string" ? { src: entry } : entry;
           const key = product.productId ?? product.src;
-          const button = <StoryProduct product={product} index={objectIndex} active={active} />;
+          const button = <StoryProduct product={product} index={objectIndex} active={active} orbit={Boolean(orbit)} />;
           return orbit ? (
             <div className="product-orbit-slot" key={key}
               data-orbit-mobile={orbit.mobile.includes(objectIndex) ? "" : undefined}>
               {button}
             </div>
-          ) : <StoryProduct key={key} product={product} index={objectIndex} active={active} />;
+          ) : <StoryProduct key={key} product={product} index={objectIndex} active={active} orbit={Boolean(orbit)} />;
         })}
       </div>}
 

@@ -50,7 +50,7 @@ function constrain(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-export default function StoryProduct({ product, index, active }) {
+export default function StoryProduct({ product, index, active, orbit = false }) {
   const control = useRef(null);
   const position = useRef({ x: 0, y: 0 });
   const drag = useRef(null);
@@ -58,6 +58,11 @@ export default function StoryProduct({ product, index, active }) {
   const label = product.alt || product.src.split("/").pop().replace(/\.[^.]+$/, "").replace(/-/g, " ");
   const [lengthCm, visibleFraction] = productDimensions[product.productId] ?? [15, 1];
   const imageBoxCm = lengthCm / visibleFraction;
+
+  function setOffset(element, offset) {
+    if (orbit) element.closest(".product-orbit-slot").style.setProperty("--drag-offset", offset || "0px 0px");
+    else element.style.translate = offset;
+  }
 
   function moveTo(element, x, y) {
     const area = element.closest(".scene-products").getBoundingClientRect();
@@ -68,7 +73,7 @@ export default function StoryProduct({ product, index, active }) {
       y: constrain(y, current.y + area.top - box.top, current.y + area.bottom - box.bottom),
     };
     position.current = next;
-    element.style.translate = next.x || next.y ? `${next.x}px ${next.y}px` : "";
+    setOffset(element, next.x || next.y ? `${next.x}px ${next.y}px` : "");
   }
 
   useEffect(() => {
@@ -92,7 +97,7 @@ export default function StoryProduct({ product, index, active }) {
       .map((value) => Number.parseFloat(value) || 0);
     position.current = { x, y };
     element.removeAttribute("data-returning");
-    element.style.translate = `${x}px ${y}px`;
+    setOffset(element, `${x}px ${y}px`);
   }
 
   function returnHome(element) {
@@ -101,7 +106,7 @@ export default function StoryProduct({ product, index, active }) {
 
     position.current = { x: 0, y: 0 };
     element.setAttribute("data-returning", "");
-    element.style.translate = "";
+    setOffset(element, "");
   }
 
   function startDrag(event) {
@@ -140,20 +145,33 @@ export default function StoryProduct({ product, index, active }) {
     returnTimer.current = setTimeout(() => returnHome(element), 650);
   }
 
-  return (
-    <button ref={control} type="button" className={`obj product-${product.productId || index}`}
+  const className = `obj product-${product.productId || index}`;
+  const style = { "--product-x-value": `${product.x ?? 50}%`, "--product-y-value": `${product.y ?? 50}%`,
+    "--product-size-value": `${product.size ?? 120}px`, "--product-layer": product.layer ?? 4,
+    "--product-image-box-cm": imageBoxCm };
+  const artwork = <img src={product.src} alt="" draggable="false"
+    decoding="async" style={orbit ? undefined : { rotate: `${product.rotation ?? 0}deg` }} />;
+  const button = (
+    <button ref={control} type="button" className={className}
       tabIndex={active ? 0 : -1} aria-label={`Move ${label}. Use arrow keys to move or Enter to reset.`}
       data-parallax-y={product.parallaxY}
-      style={{ "--product-x-value": `${product.x ?? 50}%`, "--product-y-value": `${product.y ?? 50}%`,
-        "--product-size-value": `${product.size ?? 120}px`, "--product-layer": product.layer ?? 4,
-        "--product-image-box-cm": imageBoxCm }}
+      style={style}
       onPointerDown={startDrag} onPointerMove={continueDrag} onPointerUp={stopDrag}
       onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
       onKeyDown={handleKey} onClick={(event) => {
         if (event.detail === 0) returnHome(event.currentTarget);
       }}>
-      <img src={product.src} alt="" draggable="false" loading={active ? "eager" : "lazy"} decoding="async"
-        style={{ rotate: `${product.rotation ?? 0}deg` }} />
+      {artwork}
     </button>
+  );
+
+  if (!orbit) return button;
+  return (
+    <>
+      <div className="product-orbit-layer product-orbit-layer--front">{button}</div>
+      <div className="product-orbit-layer product-orbit-layer--back" aria-hidden="true">
+        <div className={className} style={style}>{artwork}</div>
+      </div>
+    </>
   );
 }

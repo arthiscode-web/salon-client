@@ -1,12 +1,22 @@
-// Animate the buttons so the orbit slots and drag offsets keep their own transforms.
-export function addProductSpinExit(story, tools, start) {
-  story.to(tools, {
-    rotation: index => index % 2 ? -150 : 150,
-    rotationY: index => index % 2 ? 130 : -130,
-    scale: .5,
-    opacity: 0,
-    duration: .32,
-    stagger: { amount: .08 },
-    ease: "power2.in",
-  }, start + .16);
+// Transform the artwork buttons, independently of the orbit layers and drag offsets.
+export function addProductTransition(story, { tools, tracks }, start, duration, entering) {
+  if (!tools.length) return;
+
+  // Front and back copies of a product animate together as they move around the model.
+  const staggerWindow = duration * .24;
+  const productCount = Math.ceil(tools.length / 2);
+  const timing = {
+    duration: duration - staggerWindow,
+    stagger: (index) => staggerWindow * Math.floor(index / 2) / Math.max(1, productCount - 1),
+  };
+  const hidden = { autoAlpha: 0, scale: .5 };
+  if (entering) {
+    story.fromTo(tools, hidden, {
+      ...timing, autoAlpha: 1, scale: 1, ease: "power2.out", immediateRender: false,
+    }, start);
+    story.fromTo(tracks, { opacity: 0 }, { opacity: 1, duration, immediateRender: false }, start);
+  } else {
+    story.to(tools, { ...timing, ...hidden, ease: "power2.in" }, start);
+    story.to(tracks, { opacity: 0, duration }, start);
+  }
 }

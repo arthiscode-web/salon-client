@@ -6,13 +6,76 @@ const orbitTilt = 24;
 const orbitPerspective = 900;
 const tiltCos = Math.cos(orbitTilt * Math.PI / 180);
 const tiltSin = Math.sin(orbitTilt * Math.PI / 180);
+const ringSegments = 128;
+const gradientSteps = 32;
+const svgNamespace = "http://www.w3.org/2000/svg";
+
+function projectOrbit(geometry, angle) {
+  const depth = Math.sin(angle);
+  const orbitY = geometry.radiusY * depth;
+  const scale = orbitPerspective / (orbitPerspective - orbitY * tiltSin);
+  return {
+    depth,
+    x: geometry.centerX + geometry.radiusX * Math.cos(angle) * scale,
+    y: geometry.centerY + orbitY * tiltCos * scale,
+  };
+}
+
+function orbitOpacity(depth) {
+  const blend = Math.min(1, Math.max(0, (depth + .27) / .54));
+  const front = blend * blend * (3 - 2 * blend);
+  return { front, back: .84 * (1 - front * front) };
+}
+
+function drawRing(tracks, geometry) {
+  const path = Array.from({ length: ringSegments }, (_, index) => {
+    const { x, y } = projectOrbit(geometry, index * fullTurn / ringSegments);
+    return `${index === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`;
+  }).join(" ") + " Z";
+
+  const top = projectOrbit(geometry, -Math.PI / 2).y;
+  const bottom = projectOrbit(geometry, Math.PI / 2).y;
+  tracks.forEach(({ pathElement, gradient, layer, stops }) => {
+    pathElement.setAttribute("d", geometry.radiusX > 0 && bottom > top ? path : "");
+    gradient.setAttribute("y1", top);
+    gradient.setAttribute("y2", bottom);
+    stops.forEach((stop, index) => {
+      const depth = -1 + 2 * index / gradientSteps;
+      const y = projectOrbit(geometry, Math.asin(depth)).y;
+      const offset = bottom > top ? (y - top) / (bottom - top) : 0;
+      stop.setAttribute("offset", offset);
+      stop.setAttribute("stop-opacity", orbitOpacity(depth)[layer]);
+    });
+  });
+}
+
 const layouts = {
-  hair: { center: [0.64, 0.48], radius: [0.27, 0.34], period: 48, mobile: [0, 1, 2, 4] },
-  skin: { center: [0.67, 0.46], radius: [0.25, 0.32], period: 54, mobile: [0, 1, 2, 3, 4, 5] },
-  body: { center: [0.67, 0.48], radius: [0.25, 0.34], period: 58, mobile: [0, 1, 2, 3, 4, 5] },
-  nails: { center: [0.66, 0.46], radius: [0.25, 0.32], period: 51, mobile: [0, 1, 2, 3, 4, 5] },
-  bridal: { center: [0.67, 0.47], radius: [0.25, 0.33], period: 54, mobile: [0, 1, 2, 3, 4, 5, 6] },
+  // Shoulder-center coordinates are relative to the original PNGs, before CSS cropping.
+  hair: { anchor: [605 / 1199, 795 / 1312], radius: .27, period: 48, mobile: [0, 1, 2, 4] },
+  skin: { anchor: [640 / 1312, 754 / 1199], radius: .25, period: 54, mobile: [0, 1, 2, 3, 4, 5] },
+  body: { anchor: [690 / 1378, 677 / 1142], radius: .25, period: 58, mobile: [0, 1, 2, 3, 4, 5] },
+  nails: { anchor: [568 / 1133, 600 / 1388], radius: .25, period: 51, mobile: [0, 1, 2, 3, 4, 5] },
+  bridal: { anchor: [630 / 1278, 726 / 1230], radius: .25, period: 54, mobile: [0, 1, 2, 3, 4, 5, 6] },
 };
+
+function portraitAnchor(mask, [x, y]) {
+  const frame = mask.getBoundingClientRect();
+  const image = mask.querySelector("img");
+  const box = image?.getBoundingClientRect();
+  if (!box?.width || !box.height) {
+    return { x: frame.left + frame.width / 2, y: frame.top + frame.height * .6, height: frame.height };
+  }
+
+  // Hair uses object-fit: contain. Other portraits are positioned directly.
+  if (!image.matches(".model")) {
+    return { x: box.left + box.width * x, y: box.top + box.height * y, height: frame.height };
+  }
+  const aspect = image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1199 / 1312;
+  const width = Math.min(box.width, box.height * aspect);
+  const height = width / aspect;
+  const top = getComputedStyle(image).objectPosition.endsWith("100%") ? box.bottom - height : box.top;
+  return { x: box.left + (box.width - width) / 2 + width * x, y: top + height * y, height };
+}
 
 export function useProductOrbit(scene, active, container) {
   const layout = layouts[scene];
@@ -28,25 +91,31 @@ export function useProductOrbit(scene, active, container) {
     if (!layout || !container.current) return;
 
     const area = container.current;
-    const media = gsap.matchMedia(area);
-    media.add({
-      motion: "(prefers-reduced-motion: no-preference)",
-      mobile: "(max-width: 600px)",
-    }, ({ conditions }) => {
-      if (!conditions.motion) return;
-
-      const mobile = conditions.mobile;
+    const mask = area.closest(".story-slide")?.querySelector(".model-mask");
+    if (!mask) return;
+    const motionPreference = matchMedia("(prefers-reduced-motion: no-preference)");
+    const mobileLayout = matchMedia("(max-width: 600px)");
+    let stopOrbit;
+    function startOrbit(mobile) {
+      const tracks = [...area.querySelectorAll(".product-orbit-track")].map((track) => {
+        const gradient = track.querySelector("linearGradient");
+        const stops = Array.from({ length: gradientSteps + 1 }, () => document.createElementNS(svgNamespace, "stop"));
+        gradient.replaceChildren(...stops);
+        return {
+          gradient, stops,
+          pathElement: track.querySelector("path"),
+          layer: track.classList.contains("product-orbit-track--front") ? "front" : "back",
+        };
+      });
       const slots = [...area.querySelectorAll(".product-orbit-slot")].flatMap((slot, index) => {
         if (mobile && !layout.mobile.includes(index)) return [];
-        const button = slot.firstElementChild;
-        const image = button.firstElementChild;
+        const layers = [...slot.querySelectorAll(".product-orbit-layer")];
         return [{
-          button, image,
-          x: gsap.quickSetter(slot, "x", "px"),
-          y: gsap.quickSetter(slot, "y", "px"),
-          scale: gsap.quickSetter(slot, "scale"),
-          turn: gsap.quickSetter(image, "rotationY", "deg"),
+          button: layers[0].firstElementChild,
           slot,
+          layers,
+          x: gsap.quickSetter(layers, "x", "px"),
+          y: gsap.quickSetter(layers, "y", "px"),
         }];
       });
 
@@ -55,46 +124,40 @@ export function useProductOrbit(scene, active, container) {
       const measure = () => {
         const width = area.clientWidth;
         const height = area.clientHeight;
-        const header = document.querySelector(".nav");
-        const top = Math.max(64, header?.offsetHeight || 0);
-        const bottom = height * (mobile ? 0.57 : 0.85);
-        const gutter = mobile ? 64 : 110;
-        const centerX = width * (mobile ? 0.51 : layout.center[0]);
-        const centerY = mobile ? (top + bottom) * 0.5 : height * layout.center[1];
+        const bounds = area.getBoundingClientRect();
+        const anchor = portraitAnchor(mask, layout.anchor);
+        const centerX = anchor.x - bounds.left;
+        const centerY = anchor.y - bounds.top;
+        const top = document.querySelector(".nav")?.offsetHeight ?? 0;
+        const gutter = mobile ? 36 : 84;
         geometry = {
           centerX, centerY,
-          radiusX: Math.max(0, Math.min(width * (mobile ? 0.41 : layout.radius[0]), centerX - gutter, width - centerX - gutter)),
-          radiusY: Math.max(0, Math.min(height * layout.radius[1], centerY - top - gutter, bottom - centerY - gutter)),
+          radiusX: Math.max(0, Math.min(width * (mobile ? .41 : layout.radius), centerX - gutter, width - centerX - gutter)),
+          radiusY: Math.max(0, Math.min(anchor.height * .26, centerY - top - gutter, height - centerY - gutter)),
         };
-        area.style.setProperty("--orbit-center-x", `${centerX}px`);
-        area.style.setProperty("--orbit-center-y", `${centerY}px`);
-        area.style.setProperty("--orbit-diameter-x", `${geometry.radiusX * 2}px`);
-        area.style.setProperty("--orbit-diameter-y", `${geometry.radiusY * 2}px`);
+        drawRing(tracks, geometry);
       };
 
       function render() {
-        const { centerX, centerY, radiusX, radiusY } = geometry;
-        slots.forEach(({ button, x, y, scale, turn, slot }, index) => {
+        slots.forEach(({ button, x, y, slot }, index) => {
           if (button.hasAttribute("data-dragging")) return;
           const offset = index * fullTurn / slots.length;
           // Small periodic changes in speed preserve each product's place in the orbit.
           const angle = phase.turn + offset + 0.09 * Math.sin(phase.turn * 2 + offset);
-          const depth = Math.sin(angle);
-          const side = Math.cos(angle);
-          // Project each product through the same tilt and perspective as the CSS ring.
-          const orbitY = radiusY * depth;
-          const perspectiveScale = orbitPerspective / (orbitPerspective - orbitY * tiltSin);
-          x(centerX + radiusX * side * perspectiveScale);
-          y(centerY + orbitY * tiltCos * perspectiveScale + (mobile ? 2 : 4) * Math.sin(phase.turn * 3 + offset));
-          scale(1 + depth * 0.1);
-          turn(36 * Math.sin(phase.turn * 2 + offset));
-          slot.style.zIndex = depth > 0.18 ? "3" : "1";
+          const point = projectOrbit(geometry, angle);
+          const { depth } = point;
+          // Project position only. The artwork keeps its screen-space orientation.
+          x(point.x);
+          y(point.y);
+          // Ease across both layers near the sides of the orbit. The model
+          // naturally occludes the rear copy as the foreground copy fades.
+          const { front, back } = orbitOpacity(depth);
+          slot.style.setProperty("--orbit-front", front);
+          slot.style.setProperty("--orbit-back", back);
         });
       }
 
       area.setAttribute("data-orbit", "");
-      area.style.setProperty("--orbit-tilt", `${orbitTilt}deg`);
-      area.style.setProperty("--orbit-perspective", `${orbitPerspective}px`);
       measure();
       render();
       const tween = gsap.to(phase, { turn: fullTurn, duration: layout.period, repeat: -1,
@@ -110,26 +173,49 @@ export function useProductOrbit(scene, active, container) {
         visible = entry.isIntersecting;
         sync();
       });
-      const resize = new ResizeObserver(() => { measure(); render(); });
+      const refreshGeometry = () => { measure(); render(); };
+      const resize = new ResizeObserver(refreshGeometry);
       observer.observe(area);
       resize.observe(area);
+      resize.observe(mask);
+      mask.addEventListener("load", refreshGeometry, true);
+      mask.addEventListener("error", refreshGeometry, true);
       return () => {
         playback.current = null;
         interactionEvents.forEach((type) => area.removeEventListener(type, syncAfterEvent));
         observer.disconnect();
         resize.disconnect();
+        mask.removeEventListener("load", refreshGeometry, true);
+        mask.removeEventListener("error", refreshGeometry, true);
         tween.kill();
         area.removeAttribute("data-orbit");
-        ["--orbit-center-x", "--orbit-center-y", "--orbit-diameter-x", "--orbit-diameter-y",
-          "--orbit-tilt", "--orbit-perspective"].forEach((property) => area.style.removeProperty(property));
-        slots.forEach(({ slot, image }) => {
-          slot.style.transform = "";
-          slot.style.zIndex = "";
-          image.style.transform = "";
+        tracks.forEach(({ pathElement, gradient }) => {
+          pathElement.removeAttribute("d");
+          gradient.replaceChildren();
+        });
+        slots.forEach(({ slot, layers }) => {
+          slot.style.removeProperty("--orbit-front");
+          slot.style.removeProperty("--orbit-back");
+          layers.forEach((layer) => {
+            layer.style.transform = "";
+          });
         });
       };
-    });
-    return () => media.revert();
+    }
+
+    // Rebuild only the orbit on media changes. The hero's pin owns its refresh.
+    function updateOrbit() {
+      stopOrbit?.();
+      stopOrbit = motionPreference.matches ? startOrbit(mobileLayout.matches) : undefined;
+    }
+    motionPreference.addEventListener("change", updateOrbit);
+    mobileLayout.addEventListener("change", updateOrbit);
+    updateOrbit();
+    return () => {
+      motionPreference.removeEventListener("change", updateOrbit);
+      mobileLayout.removeEventListener("change", updateOrbit);
+      stopOrbit?.();
+    };
   }, [container, layout, scene]);
 
   return layout;

@@ -5,204 +5,250 @@ import { scenes } from "../data/scenes";
 import { preloadAssets } from "../utils/preloadAssets";
 import StoryScene from "./StoryScene";
 import { getLenisInstance } from "../utils/smoothScroll";
-import { addProductSpinExit } from "../utils/serviceTransitions";
+import { addProductTransition } from "../utils/serviceTransitions";
 
 gsap.registerPlugin(ScrollTrigger);
 
 let navigateToScene = null;
 export const goToSlide = (index) => navigateToScene?.(index);
 
+const lastScene = scenes.length - 1;
+const transitionHalf = .22;
+// A gentler midpoint keeps the slide tween from rushing the individual fades.
+const sceneEase = gsap.parseEase("sine.inOut");
+const motionQuery = "(prefers-reduced-motion: reduce)";
+const storyAssets = scenes.flatMap(({ model, storyModel, showProducts, objects = [] }) => [
+  storyModel ?? model,
+  ...(showProducts === false ? [] : objects.map((product) => typeof product === "string" ? product : product.src)),
+].filter(Boolean));
+
+function listenForGestures(pinned, step, atStart, motionPreference, syncMotion) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const capture = { capture: true, passive: false, signal };
+  const canHandle = (direction) => pinned() && !(direction < 0 && atStart());
+  let lastWheel = -Infinity;
+  let wheelOwner;
+  let distance = 0;
+
+  // Capture before Lenis. Keep the rest of a wheel burst together even if
+  // momentum outlasts the tween or crosses the edge of the pin.
+  window.addEventListener("wheel", (event) => {
+    if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
+        event.target.closest?.(".nav-menu.open")) return;
+    if (event.timeStamp - lastWheel > 180) {
+      wheelOwner = null;
+      distance = 0;
+    }
+    lastWheel = event.timeStamp;
+    if (wheelOwner !== "hero" && !canHandle(event.deltaY)) {
+      wheelOwner = "page";
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (wheelOwner) return;
+    distance += event.deltaY * (event.deltaMode ? 16 : 1);
+    if (Math.abs(distance) < 4) return;
+    wheelOwner = "hero";
+    step(Math.sign(distance));
+  }, capture);
+
+  let touch;
+  let swiped;
+  window.addEventListener("touchstart", (event) => {
+    swiped = false;
+    touch = pinned() && event.touches.length === 1 && !event.target.closest(".obj, .nav-menu.open")
+      ? event.touches[0] : null;
+  }, { passive: true, signal });
+  window.addEventListener("touchmove", (event) => {
+    if (!touch || event.touches.length !== 1) return;
+    const point = event.touches[0];
+    const dy = touch.clientY - point.clientY;
+    if (!swiped && (Math.abs(dy) <= Math.abs(point.clientX - touch.clientX) || !canHandle(dy))) return;
+    if (event.cancelable) event.preventDefault();
+    if (swiped || Math.abs(dy) < 30) return;
+    swiped = true;
+    step(Math.sign(dy));
+  }, capture);
+
+  window.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+        event.target.closest?.("input, textarea, select, [contenteditable], .nav-menu.open")) return;
+    let direction;
+    if (["ArrowDown", "ArrowRight", "PageDown"].includes(event.key)) direction = 1;
+    else if (["ArrowUp", "ArrowLeft", "PageUp"].includes(event.key)) direction = -1;
+    else if (event.key === " " && !event.target.closest?.("button")) direction = event.shiftKey ? -1 : 1;
+    if (!direction || !canHandle(direction)) return;
+    event.preventDefault();
+    if (!event.repeat) step(direction);
+  }, { signal });
+  motionPreference.addEventListener("change", syncMotion, { signal });
+  return () => controller.abort();
+}
+
 export default function Hero({ onBook }) {
   const stage = useRef(null);
-  const progressBar = useRef(null);
-  const tabs = useRef([]);
-  const activeIndex = useRef(0);
-  const indicatorTween = useRef(null);
   const [index, setIndex] = useState(0);
-  const [reduceMotion, setReduceMotion] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReduceMotion(query.matches);
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-
-  useEffect(() => {
-    void preloadAssets([scenes[0].model, scenes[1].model]);
+    void preloadAssets(storyAssets);
   }, []);
 
   useLayoutEffect(() => {
     const root = stage.current;
-    if (!root) return undefined;
-    activeIndex.current = -1;
-    const slides = gsap.utils.toArray(".story-slide", root);
-    const copies = gsap.utils.toArray(".scene-copy", root);
-    const products = slides.map((slide) => slide.querySelector(".scene-products"));
+    const motionPreference = matchMedia(motionQuery);
+    const panels = gsap.utils.toArray(".story-slide", root).map((slide) => ({
+      slide,
+      artwork: slide.querySelectorAll(".model-wrap, .bignum"),
+      copy: slide.querySelector(".scene-copy"),
+      tools: [...slide.querySelectorAll(".obj")],
+      tracks: [...slide.querySelectorAll(".product-orbit-track")],
+    }));
+    let removeInputs;
+    let navigate;
+    let transition;
+
     const context = gsap.context(() => {
+      const slides = panels.map(({ slide }) => slide);
       gsap.set(slides, { autoAlpha: 0 });
-      gsap.set(slides[0], { autoAlpha: 1, zIndex: 2 });
-      if (!reduceMotion) {
-        gsap.set(copies, { autoAlpha: 0, y: 22 });
-        gsap.set(copies[0], { autoAlpha: 1, y: 0 });
-      }
+      gsap.set(slides[0], { autoAlpha: 1 });
 
-      const story = gsap.timeline({
-        defaults: { ease: "none" },
-        scrollTrigger: {
-          id: "aura-six-scene-hero",
-          trigger: root,
-          start: "top top",
-          end: () => `+=${window.innerHeight * (scenes.length - 1)}`,
-          pin: true,
-          pinSpacing: true,
-          scrub: reduceMotion ? true : 0.45,
-          anticipatePin: 1,
-          invalidateOnRefresh: true,
-        },
+      const story = gsap.timeline({ paused: true, defaults: { ease: "none", lazy: false } });
+      // Each scene occupies one unit, with navigation stops at the fully visible poses.
+      story.to({}, { duration: panels.length });
+      scenes.forEach((scene, sceneIndex) => {
+        story.addLabel(scene.id, sceneIndex + .5);
       });
 
-      scenes.forEach((scene, sceneIndex) => story.addLabel(scene.id, sceneIndex));
-      if (reduceMotion) story.to({}, { duration: scenes.length - 1 }, 0);
-      else scenes.slice(0, -1).forEach((scene, sceneIndex) => {
-        const nextIndex = sceneIndex + 1;
-        const transitionAt = sceneIndex + 0.35;
-        const spin = ["hair", "nails"].includes(scene.id) || ["hair", "nails"].includes(scenes[nextIndex].id);
-        const model = slides[nextIndex].querySelector(".model-wrap");
-        const tools = products[nextIndex]?.querySelectorAll(".obj") ?? [];
+      panels.slice(1).forEach((incoming, offset) => {
+        const outgoing = panels[offset];
+        const boundary = offset + 1;
+        const exit = boundary - transitionHalf;
+        const end = boundary + transitionHalf;
+        // Keep the old backdrop underneath the new one, with only one portrait
+        // and product set visible at a time. Later slides paint above earlier ones.
+        story.to(outgoing.artwork, { autoAlpha: 0, duration: transitionHalf, ease: "power1.in" }, exit)
+          .to(outgoing.copy, { autoAlpha: 0, y: -18, duration: transitionHalf }, exit)
+          .to(incoming.slide, { autoAlpha: 1, duration: transitionHalf }, boundary)
+          .fromTo(incoming.copy, { autoAlpha: 0, y: 22 },
+            { autoAlpha: 1, y: 0, duration: transitionHalf, ease: "power2.out", immediateRender: false }, boundary)
+          .set(outgoing.slide, { autoAlpha: 0 }, end);
 
-        story.set(slides[nextIndex], { zIndex: nextIndex + 2 }, transitionAt)
-          .to(slides[nextIndex], { autoAlpha: 1, duration: .65 }, transitionAt)
-          .set(slides[sceneIndex], { autoAlpha: 0 }, nextIndex)
-          .to(copies[sceneIndex], { autoAlpha: 0, y: -18, duration: .3 }, transitionAt)
-          .fromTo(copies[nextIndex], { autoAlpha: 0, y: 22 },
-            { autoAlpha: 1, y: 0, duration: .35 }, transitionAt + .3);
-
-        gsap.set([model, ...tools], { opacity: 0 });
-        story.fromTo(model, { yPercent: 2, scale: 1.025, opacity: 0 }, {
-          yPercent: 0, scale: 1, opacity: 1, duration: .38, ease: "power2.out", immediateRender: false,
-        }, sceneIndex + .62);
-        story.fromTo(tools, {
-          x: (_, tool) => root.clientWidth * (root.clientWidth <= 600 ? .51 : .67)
-            - Number(gsap.getProperty(tool.parentElement, "x")),
-          y: (_, tool) => root.clientHeight * .45 - Number(gsap.getProperty(tool.parentElement, "y")),
-          ...(spin && {
-            rotation: (toolIndex) => toolIndex % 2 ? 18 : -18,
-            rotationY: (toolIndex) => toolIndex % 2 ? 145 : -145,
-            transformPerspective: 900,
-          }),
-          scale: .42,
-          opacity: 0,
-        }, {
-          ...(spin && { rotation: 0, rotationY: 0 }),
-          x: 0, y: 0, opacity: 1, scale: 1,
-          duration: spin ? .35 : .23,
-          stagger: { amount: spin ? .09 : .12 },
-          ease: "power2.out", immediateRender: false,
-        }, sceneIndex + (spin ? .54 : .65));
-
-        if (["hair", "nails"].includes(scene.id)) {
-          addProductSpinExit(story, products[sceneIndex]?.querySelectorAll(".obj") ?? [], sceneIndex);
-        }
+        addProductTransition(story, outgoing, exit, transitionHalf, false);
+        addProductTransition(story, incoming, boundary, transitionHalf, true);
       });
 
-
-      function updateActive(sceneIndex) {
-        if (activeIndex.current === sceneIndex) return;
-        activeIndex.current = sceneIndex;
-        setIndex(sceneIndex);
-        const tab = tabs.current[sceneIndex];
-        const track = tab?.parentElement;
-        if (tab && track && track.scrollWidth > track.clientWidth) {
-          const left = tab.offsetLeft;
-          const right = left + tab.offsetWidth;
-          if (left < track.scrollLeft) track.scrollLeft = left;
-          else if (right > track.scrollLeft + track.clientWidth) track.scrollLeft = right - track.clientWidth;
-        }
-        if (tab && progressBar.current) {
-          indicatorTween.current?.kill();
-          indicatorTween.current = gsap.to(progressBar.current, {
-            x: tab.offsetLeft, width: tab.offsetWidth, duration: reduceMotion ? 0 : .2, overwrite: true,
-          });
-        }
+      let current = 0;
+      function settle(target) {
+        transition?.kill();
+        transition = null;
+        current = target;
+        story.seek(scenes[target].id);
+        setIndex(target);
       }
 
-      navigateToScene = (target) => {
-        const targetIndex = Math.max(0, Math.min(scenes.length - 1, target));
-        const trigger = story.scrollTrigger;
-        const progress = story.labels[scenes[targetIndex].id] / story.duration();
-        const y = trigger.start + (trigger.end - trigger.start) * progress;
-        const lenis = getLenisInstance();
-        if (lenis) lenis.scrollTo(y, {
-          immediate: reduceMotion,
-          duration: reduceMotion ? 0 : .9,
-          easing: (value) => value < .5 ? 4 * value ** 3 : 1 - Math.pow(-2 * value + 2, 3) / 2,
-        });
-        else window.scrollTo({ top: y, behavior: reduceMotion ? "instant" : "smooth" });
+      // Input holds the page here. A short pin avoids an empty scroll runway
+      // when following a link or returning from the rest of the page.
+      const trigger = ScrollTrigger.create({
+        id: "aura-six-scene-hero",
+        trigger: root,
+        start: "top top",
+        end: "+=1",
+        pin: true,
+        onEnterBack: () => settle(getLenisInstance()?.userData?.heroScene ?? lastScene),
+        onLeaveBack: () => settle(0),
+      });
+      const pinned = () => window.scrollY >= trigger.start && window.scrollY < trigger.end;
+
+      navigate = (target) => {
+        if (target < 0 || target > lastScene) return;
+        if (!pinned()) {
+          const lenis = getLenisInstance();
+          if (lenis) {
+            settle(target);
+            lenis.scrollTo(trigger.start, {
+              immediate: motionPreference.matches, duration: .9,
+              userData: { heroScene: target },
+            });
+          } else {
+            window.scrollTo({ top: trigger.start, behavior: "instant" });
+            ScrollTrigger.update();
+            settle(target);
+          }
+          return;
+        }
+        if (transition || target === current) return;
+        const direction = target - current;
+        if (motionPreference.matches || Math.abs(direction) !== 1) {
+          settle(target);
+          return;
+        }
+
+        // Skip only the static holds on either side of the original animation.
+        const boundary = Math.max(current, target);
+        let crossed = false;
+        current = target;
+        transition = story.tweenFromTo(
+          boundary - direction * transitionHalf,
+          boundary + direction * transitionHalf,
+          {
+            duration: 1.2,
+            ease: sceneEase,
+            onUpdate: () => {
+              if (!crossed && (story.time() - boundary) * direction >= 0) {
+                crossed = true;
+                setIndex(target);
+              }
+            },
+            onComplete: () => settle(target),
+          },
+        );
       };
+      navigateToScene = navigate;
 
-      story.eventCallback("onUpdate", () => {
-        if (ScrollTrigger.isRefreshing) return;
-        updateActive(Math.min(scenes.length - 1, Math.round(story.time())));
-      });
-      updateActive(0);
-      ScrollTrigger.refresh();
-
+      function step(direction) {
+        if (transition) return;
+        if (direction > 0 && current === lastScene) exploreServices();
+        else navigate(current + direction);
+      }
+      removeInputs = listenForGestures(pinned, step, () => !transition && current === 0,
+        motionPreference, () => settle(current));
+      trigger.refresh();
+      settle(window.scrollY > trigger.end ? lastScene : 0);
     }, root);
 
     return () => {
-      indicatorTween.current?.kill();
+      if (navigateToScene === navigate) navigateToScene = null;
+      removeInputs();
+      transition?.kill();
       context.revert();
-      navigateToScene = null;
     };
-  }, [reduceMotion]);
+  }, []);
 
-  useEffect(() => {
-    const tab = tabs.current[index];
-    if (!tab) return;
-    const track = tab.parentElement;
-    if (track && track.scrollWidth > track.clientWidth) {
-      const left = tab.offsetLeft;
-      const right = left + tab.offsetWidth;
-      if (left < track.scrollLeft) track.scrollLeft = left;
-      else if (right > track.scrollLeft + track.clientWidth) track.scrollLeft = right - track.clientWidth;
-    }
-  }, [index]);
-
-  function handleKeys(event) {
-    if (event.target.closest("button")) return;
-    if (event.key === "ArrowLeft") { event.preventDefault(); navigateToScene?.(Math.max(0, index - 1)); }
-    if (event.key === "ArrowRight") { event.preventDefault(); navigateToScene?.(Math.min(scenes.length - 1, index + 1)); }
+  function exploreServices() {
+    const services = document.getElementById("services");
+    if (!services) return;
+    const lenis = getLenisInstance();
+    const reduceMotion = matchMedia(motionQuery).matches;
+    if (lenis) lenis.scrollTo(services, { duration: .95, easing: sceneEase, immediate: reduceMotion });
+    else services.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth" });
   }
 
   return (
     <section id="experience" className="stage story-stage dynamic-hero" ref={stage}
-      aria-label="AURA beauty journey" tabIndex={-1}
-      onKeyDown={handleKeys}>
-      <div className="story-overline">THE AURA TOUCH&nbsp; / &nbsp;NATURAL BEAUTY, THOUGHTFULLY CRAFTED</div>
+      aria-label="AURA beauty journey" tabIndex={-1}>
       {scenes.map((scene, sceneIndex) => (
         <StoryScene key={scene.id} scene={scene} index={sceneIndex} active={sceneIndex === index} onBook={onBook}
-          onExplore={() => {
-            const services = document.getElementById("services");
-            const lenis = getLenisInstance();
-            if (services && lenis) lenis.scrollTo(services, { offset: -80, duration: 0.8 });
-            else services?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth" });
-          }} />
+          onExplore={exploreServices} />
       ))}
       <div className="arrows story-arrows">
-        <button type="button" onClick={() => navigateToScene?.(Math.max(0, index - 1))} disabled={index === 0} aria-label="Previous slide">‹</button>
-        <button type="button" onClick={() => navigateToScene?.(Math.min(scenes.length - 1, index + 1))} disabled={index === scenes.length - 1} aria-label="Next slide">›</button>
-      </div>
-      <div className="pager story-pager" role="group" aria-label="Beauty journey slides">
-        {scenes.map((scene, sceneIndex) => (
-          <button key={scene.id} type="button" aria-current={sceneIndex === index ? "true" : undefined}
-            aria-label={`Show ${scene.title}`} className={sceneIndex === index ? "on" : ""}
-            ref={(element) => { tabs.current[sceneIndex] = element; }}
-            onClick={() => navigateToScene?.(sceneIndex)}>
-            <span>0{sceneIndex + 1}</span>{scene.title}
-          </button>
-        ))}
-        <i className="bar" ref={progressBar} />
+        <button type="button" onClick={() => goToSlide(index - 1)} disabled={index === 0} aria-label="Previous slide">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
+        </button>
+        <button type="button" onClick={() => goToSlide(index + 1)} disabled={index === lastScene} aria-label="Next slide">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+        </button>
       </div>
     </section>
   );

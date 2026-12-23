@@ -28,7 +28,6 @@ function ServiceImage({ src, eager }) {
 export default function Services({ onBook }) {
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState(null);
-  const [paused, setPaused] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [visible, setVisible] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -57,13 +56,13 @@ export default function Services({ onBook }) {
   }, []);
 
   useEffect(() => {
-    if (!visible || keyboardFocus || paused || reduceMotion || selected) return;
+    if (!visible || keyboardFocus || reduceMotion || selected) return;
     const timer = window.setInterval(() => {
       if (matchMedia("(hover: hover)").matches && waveRef.current?.parentElement.matches(":hover")) return;
       setActive((index) => wrap(index - 1));
     }, 3500);
     return () => window.clearInterval(timer);
-  }, [active, keyboardFocus, paused, reduceMotion, selected, visible]);
+  }, [active, keyboardFocus, reduceMotion, selected, visible]);
 
   useLayoutEffect(() => {
     if (!pendingFocus.current) return;
@@ -150,9 +149,6 @@ export default function Services({ onBook }) {
           </div>
           <button className="services-wave-arrow" type="button" aria-label="Next service" onClick={() => setActive((index) => wrap(index + 1))}>›</button>
         </div>
-        {!reduceMotion && <button className="services-wave-toggle" type="button" onClick={() => setPaused((previous) => !previous)}>
-          {paused ? "Play carousel" : "Pause carousel"}
-        </button>}
       </div>
       <dialog
         ref={dialogRef}

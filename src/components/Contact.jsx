@@ -39,7 +39,11 @@ export function Footer() {
   return (
     <>
       <footer className="footer">
-        <a href="#experience" onClick={(event) => { event.preventDefault(); goToSlide(0); }} className="footer-brand">AURA</a>
+        <a href="#experience" onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          goToSlide(0);
+        }} className="footer-brand">AURA</a>
         <nav aria-label="Footer navigation">
           <a href="#services">Services</a><a href="#contact">Contact</a>
         </nav>

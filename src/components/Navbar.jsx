@@ -20,7 +20,6 @@ export default function Navbar({ brandName = "AURA", navigationTargets }) {
   const targets = { ...defaultTargets, ...navigationTargets };
   const [mobile, setMobile] = useState(() => window.matchMedia(mobileQuery).matches);
   const [open, setOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(() => window.scrollY > 24);
   const menuButton = useRef(null);
 
   useEffect(() => {
@@ -29,12 +28,9 @@ export default function Navbar({ brandName = "AURA", navigationTargets }) {
       setMobile(media.matches);
       setOpen(false);
     };
-    const updateScroll = () => setScrolled(window.scrollY > 24);
     media.addEventListener("change", updateLayout);
-    window.addEventListener("scroll", updateScroll, { passive: true });
     return () => {
       media.removeEventListener("change", updateLayout);
-      window.removeEventListener("scroll", updateScroll);
     };
   }, []);
 
@@ -56,6 +52,7 @@ export default function Navbar({ brandName = "AURA", navigationTargets }) {
     // A fragment link alone cannot reset the timeline while this section is pinned.
     if (targetId === "experience") {
       event.preventDefault();
+      event.stopPropagation();
       goToSlide(sceneIndex);
     }
   }
@@ -70,15 +67,16 @@ export default function Navbar({ brandName = "AURA", navigationTargets }) {
   const bookingLink = (
     <a key="booking" className="nav-book" href={`#${targets.booking}`}
       onClick={(event) => handleNavigation(event, targets.booking)}>
-      Book Now <span aria-hidden="true">↗</span>
+      Book Appointment <span aria-hidden="true">↗</span>
     </a>
   );
 
   return (
-    <header className={`nav${scrolled ? " scrolled" : ""}`} onKeyDown={handleEscape}
+    <header className="nav" onKeyDown={handleEscape}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}>
+      <div className="nav-inner">
       <a className="nav-logo" href={`#${targets.home}`} aria-label={`${brandName} home`}
         onClick={(event) => handleNavigation(event, targets.home)}>
         {brandName}
@@ -103,6 +101,7 @@ export default function Navbar({ brandName = "AURA", navigationTargets }) {
         ))}
       </nav>
       {!mobile && bookingLink}
+      </div>
     </header>
   );
 }
