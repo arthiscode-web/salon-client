@@ -129,11 +129,13 @@ export function useProductOrbit(scene, active, container) {
         const centerX = anchor.x - bounds.left;
         const centerY = anchor.y - bounds.top;
         const top = document.querySelector(".nav")?.offsetHeight ?? 0;
-        const gutter = mobile ? 36 : 84;
+        const compact = width <= 1024 && width > height && height <= 540;
+        const gutter = mobile || compact ? 36 : 84;
+        const bottom = mobile && !compact ? mask.getBoundingClientRect().bottom - bounds.top : height;
         geometry = {
           centerX, centerY,
-          radiusX: Math.max(0, Math.min(width * (mobile ? .41 : layout.radius), centerX - gutter, width - centerX - gutter)),
-          radiusY: Math.max(0, Math.min(anchor.height * .26, centerY - top - gutter, height - centerY - gutter)),
+          radiusX: Math.max(0, Math.min(width * (compact ? .18 : mobile ? .41 : layout.radius), centerX - gutter, width - centerX - gutter)),
+          radiusY: Math.max(0, Math.min(anchor.height * .26, centerY - top - gutter, bottom - centerY - gutter)),
         };
         drawRing(tracks, geometry);
       };
@@ -163,7 +165,7 @@ export function useProductOrbit(scene, active, container) {
       const tween = gsap.to(phase, { turn: fullTurn, duration: layout.period, repeat: -1,
         ease: "none", paused: true, onUpdate: render });
       let visible = false;
-      const sync = () => tween.paused(!isActive.current || !visible ||
+      const sync = () => tween.paused(!motionPreference.matches || !isActive.current || !visible ||
         Boolean(area.querySelector(".obj[data-dragging], .obj:focus-visible")));
       const syncAfterEvent = () => queueMicrotask(sync);
       const interactionEvents = ["gotpointercapture", "lostpointercapture", "focusin", "focusout", "keydown"];
@@ -206,7 +208,7 @@ export function useProductOrbit(scene, active, container) {
     // Rebuild only the orbit on media changes. The hero's pin owns its refresh.
     function updateOrbit() {
       stopOrbit?.();
-      stopOrbit = motionPreference.matches ? startOrbit(mobileLayout.matches) : undefined;
+      stopOrbit = startOrbit(mobileLayout.matches);
     }
     motionPreference.addEventListener("change", updateOrbit);
     mobileLayout.addEventListener("change", updateOrbit);

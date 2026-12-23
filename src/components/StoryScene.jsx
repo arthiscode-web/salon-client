@@ -57,7 +57,7 @@ export default function StoryScene({ scene, index, active, onBook, onExplore }) 
       </div>}
 
       <div className="copy scene-copy" data-scene={index}>
-        <Heading>{scene.id === "nails" ? <>Hands &amp;<br />Nail Care</> : scene.id === "hair" ? <>Hair<br />Styling</> : scene.title}</Heading>
+        <Heading>{scene.id === "nails" ? <>Hands &amp; <br />Nail Care</> : scene.id === "hair" ? <>Hair <br />Styling</> : scene.title}</Heading>
         <p className="tag">{scene.tag}</p>
         <p>{scene.desc}</p>
         <div className="hero-ctas">
